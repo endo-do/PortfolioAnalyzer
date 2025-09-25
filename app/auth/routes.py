@@ -10,6 +10,13 @@ from app.database.helpers.execute_change_query import execute_change_query
 from app.database.helpers.fetch_one import fetch_one
 from flask_login import login_user, logout_user, login_required
 from app.utils.logger import log_user_action, log_security_event, log_error
+import re
+
+
+def _is_valid_email(email):
+    """Validate email address format"""
+    pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+    return re.match(pattern, email) is not None
 
 
 # register route
@@ -21,6 +28,7 @@ def register():
         try:
             # get data from register form
             username = request.form.get('username', '').strip()
+            email = request.form.get('email', '').strip()
             password = request.form.get('userpwd', '')
             password_confirm = request.form.get('userpwd_confirm', '')
 
@@ -31,6 +39,12 @@ def register():
                 error = 'Username must be at least 3 characters long.'
             elif len(username) > 50:
                 error = 'Username must be 50 characters or less.'
+            elif not email:
+                error = 'Email address is required.'
+            elif len(email) > 255:
+                error = 'Email address is too long.'
+            elif not _is_valid_email(email):
+                error = 'Please enter a valid email address.'
             elif not password:
                 error = 'Password is required.'
             elif password != password_confirm:
@@ -38,16 +52,20 @@ def register():
             else:
                 # check for already existing user
                 existing_user = fetch_one('SELECT * FROM user WHERE username = %s', (username,))
+                existing_email = fetch_one('SELECT * FROM user WHERE email = %s', (email,))
 
                 if existing_user:
                     error = 'Username already exists.'
                     log_security_event('REGISTRATION_ATTEMPT_DUPLICATE', f'Attempted to register with existing username: {username}')
+                elif existing_email:
+                    error = 'Email address is already registered.'
+                    log_security_event('REGISTRATION_ATTEMPT_DUPLICATE', f'Attempted to register with existing email: {email}')
                 else:
                     # hash password and insert new user into db
                     hashed_password = generate_password_hash(password)
                     execute_change_query(
                         'INSERT INTO user (username, userpwd, email, default_base_currency, created_at) VALUES (%s, %s, %s, %s, NOW())',
-                        (username, hashed_password, 'N/A', 1)
+                        (username, hashed_password, email, 1)
                     )
 
                     # get new user data
